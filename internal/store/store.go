@@ -18,8 +18,9 @@ type Store interface {
 	CreateUser(phone string, name string, passwordHash string) (models.User, error)
 	GetUserByPhone(phone string) (models.User, string, error)
 	GetUserByID(id int) (models.User, bool)
-	CreateOrder(req models.CreateOrderRequest) (models.Order, error)
+	CreateOrder(userID int, req models.CreateOrderRequest) (models.Order, error)
 	ListOrders() []models.Order
+	ListOrdersByUserID(userID int) []models.Order
 	GetOrder(id int) (models.Order, bool)
 	UpdateOrderStatus(id int, status models.OrderStatus) (models.Order, error)
 }

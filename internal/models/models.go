@@ -51,6 +51,8 @@ type OrderItem struct {
 // 這個 struct 會被用在建立訂單、查詢訂單列表、查詢單一訂單的 response。
 type Order struct {
 	ID           int         `json:"id"`
+	OrderNo      string      `json:"order_no"`
+	UserID       int         `json:"-"`
 	CustomerName string      `json:"customer_name"`
 	Phone        string      `json:"phone"`
 	Items        []OrderItem `json:"items"`

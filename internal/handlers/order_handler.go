@@ -14,13 +14,17 @@ import (
 // OrderHandler 負責處理所有「訂單」相關的 HTTP API。
 // 它會接收前端傳來的 JSON，驗證資料，然後呼叫 store 建立或查詢訂單。
 type OrderHandler struct {
-	store store.Store
+	store     store.Store
+	jwtSecret string
 }
 
 // NewOrderHandler 建立一個 OrderHandler。
 // router.go 會呼叫這個 function，並把共用的 Store 傳進來。
-func NewOrderHandler(store store.Store) *OrderHandler {
-	return &OrderHandler{store: store}
+func NewOrderHandler(store store.Store, jwtSecret string) *OrderHandler {
+	return &OrderHandler{
+		store:     store,
+		jwtSecret: jwtSecret,
+	}
 }
 
 // Orders 處理 /api/orders。
@@ -70,10 +74,38 @@ func (h *OrderHandler) listOrders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.store.ListOrders())
 }
 
+// MyOrders 處理 GET /api/me/orders。
+// 功能是依照 Authorization: Bearer token 取得目前登入客戶的所有訂單。
+func (h *OrderHandler) MyOrders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	userID, err := userIDFromRequest(r, h.jwtSecret)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or missing token")
+		return
+	}
+
+	if _, ok := h.store.GetUserByID(userID); !ok {
+		writeError(w, http.StatusUnauthorized, "invalid or missing token")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, h.store.ListOrdersByUserID(userID))
+}
+
 // createOrder 處理 POST /api/orders。
 // 功能是讀取前端送來的 JSON、驗證資料，並建立一張新訂單。
 func (h *OrderHandler) createOrder(w http.ResponseWriter, r *http.Request) {
 	var req models.CreateOrderRequest
+
+	userID, err := userIDFromRequest(r, h.jwtSecret)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or missing token")
+		return
+	}
 
 	// 把 request body 裡的 JSON 轉成 CreateOrderRequest struct。
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -81,7 +113,7 @@ func (h *OrderHandler) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 檢查必要欄位，例如 customer_name、phone、items、quantity。
+	// 檢查必要欄位，例如 customer_name、items、quantity。
 	if err := validateCreateOrderRequest(req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -89,7 +121,7 @@ func (h *OrderHandler) createOrder(w http.ResponseWriter, r *http.Request) {
 
 	// 真正建立訂單的邏輯交給 store。
 	// store 會負責查飲料、計算價格、存入訂單。
-	order, err := h.store.CreateOrder(req)
+	order, err := h.store.CreateOrder(userID, req)
 	if err != nil {
 		if errors.Is(err, store.ErrDrinkNotFound) {
 			writeError(w, http.StatusBadRequest, "drink not found or unavailable")
@@ -157,10 +189,6 @@ func (h *OrderHandler) updateOrderStatus(w http.ResponseWriter, r *http.Request)
 func validateCreateOrderRequest(req models.CreateOrderRequest) error {
 	if strings.TrimSpace(req.CustomerName) == "" {
 		return errors.New("customer_name is required")
-	}
-
-	if strings.TrimSpace(req.Phone) == "" {
-		return errors.New("phone is required")
 	}
 
 	if len(req.Items) == 0 {

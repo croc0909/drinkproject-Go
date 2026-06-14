@@ -94,9 +94,9 @@ curl http://localhost:8080/api/drinks/1
 ```bash
 curl -X POST http://localhost:8080/api/orders \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer 你的登入token" \
   -d '{
     "customer_name": "Andy",
-    "phone": "0912345678",
     "items": [
       {
         "drink_id": 1,
@@ -118,6 +118,12 @@ curl http://localhost:8080/api/orders
 
 ```bash
 curl http://localhost:8080/api/orders/1
+```
+
+訂單回應會包含 `order_no`，格式為 `ORD` + 年月日 + 當日流水號，例如：
+
+```text
+ORD202606140001
 ```
 
 更新訂單狀態：
@@ -165,6 +171,13 @@ curl http://localhost:8080/api/me \
   -H "Authorization: Bearer 你的登入token"
 ```
 
+取得目前登入會員的訂單列表：
+
+```bash
+curl http://localhost:8080/api/me/orders \
+  -H "Authorization: Bearer 你的登入token"
+```
+
 ## 給 SwiftUI App 使用的 API
 
 之後 iOS 可以先串這些 endpoint：
@@ -175,6 +188,7 @@ GET    /api/drinks/{id}
 POST   /api/auth/register
 POST   /api/auth/login
 GET    /api/me
+GET    /api/me/orders
 POST   /api/orders
 GET    /api/orders
 GET    /api/orders/{id}

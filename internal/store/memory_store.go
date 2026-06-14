@@ -2,6 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -151,7 +154,7 @@ func (s *MemoryStore) GetUserByID(id int) (models.User, bool) {
 
 // CreateOrder 建立一張新訂單。
 // 它會根據前端送來的 drink_id 找到飲料、計算小計與總價，最後把訂單存進 memory store。
-func (s *MemoryStore) CreateOrder(req models.CreateOrderRequest) (models.Order, error) {
+func (s *MemoryStore) CreateOrder(userID int, req models.CreateOrderRequest) (models.Order, error) {
 	// 建立訂單會修改 orders 和 nextOrderID，所以要使用寫鎖。
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,6 +162,17 @@ func (s *MemoryStore) CreateOrder(req models.CreateOrderRequest) (models.Order, 
 	// 預先建立訂單品項 slice，容量設定成 req.Items 的長度可以減少記憶體重新配置。
 	orderItems := make([]models.OrderItem, 0, len(req.Items))
 	totalPrice := 0
+	userPhone := ""
+
+	for _, user := range s.users {
+		if user.User.ID == userID {
+			userPhone = user.User.Phone
+			break
+		}
+	}
+	if userPhone == "" {
+		return models.Order{}, ErrUserNotFound
+	}
 
 	for _, item := range req.Items {
 		// 用前端傳來的 drink_id 找飲料。
@@ -185,14 +199,17 @@ func (s *MemoryStore) CreateOrder(req models.CreateOrderRequest) (models.Order, 
 
 	// 組出完整訂單資料。
 	// 新訂單預設狀態是 pending，代表已建立但尚未開始製作。
+	now := time.Now()
 	order := models.Order{
 		ID:           s.nextOrderID,
+		OrderNo:      s.nextOrderNoLocked(now),
+		UserID:       userID,
 		CustomerName: req.CustomerName,
-		Phone:        req.Phone,
+		Phone:        userPhone,
 		Items:        orderItems,
 		TotalPrice:   totalPrice,
 		Status:       models.OrderStatusPending,
-		CreatedAt:    time.Now(),
+		CreatedAt:    now,
 	}
 
 	// 下一張訂單要使用新的 ID。
@@ -212,6 +229,21 @@ func (s *MemoryStore) ListOrders() []models.Order {
 
 	orders := make([]models.Order, len(s.orders))
 	copy(orders, s.orders)
+	return orders
+}
+
+// ListOrdersByUserID 回傳指定使用者的所有訂單。
+func (s *MemoryStore) ListOrdersByUserID(userID int) []models.Order {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	orders := []models.Order{}
+	for _, order := range s.orders {
+		if order.UserID == userID {
+			orders = append(orders, order)
+		}
+	}
+
 	return orders
 }
 
@@ -256,4 +288,23 @@ func (s *MemoryStore) findDrinkLocked(id int) (models.Drink, bool) {
 	}
 
 	return models.Drink{}, false
+}
+
+func (s *MemoryStore) nextOrderNoLocked(now time.Time) string {
+	prefix := "ORD" + now.Format("20060102")
+	nextSeq := 1
+
+	for _, order := range s.orders {
+		if !strings.HasPrefix(order.OrderNo, prefix) {
+			continue
+		}
+
+		seqText := strings.TrimPrefix(order.OrderNo, prefix)
+		seq, err := strconv.Atoi(seqText)
+		if err == nil && seq >= nextSeq {
+			nextSeq = seq + 1
+		}
+	}
+
+	return fmt.Sprintf("%s%04d", prefix, nextSeq)
 }

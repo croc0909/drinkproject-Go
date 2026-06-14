@@ -104,7 +104,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := h.userIDFromRequest(r)
+	userID, err := userIDFromRequest(r, h.jwtSecret)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid or missing token")
 		return
@@ -130,17 +130,6 @@ func (h *AuthHandler) writeAuthResponse(w http.ResponseWriter, statusCode int, u
 		User:  user,
 		Token: token,
 	})
-}
-
-func (h *AuthHandler) userIDFromRequest(r *http.Request) (int, error) {
-	authHeader := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(authHeader, prefix) {
-		return 0, auth.ErrInvalidToken
-	}
-
-	tokenText := strings.TrimSpace(strings.TrimPrefix(authHeader, prefix))
-	return auth.ParseToken(tokenText, h.jwtSecret)
 }
 
 func validateRegisterRequest(req models.RegisterRequest) error {

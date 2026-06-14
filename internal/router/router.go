@@ -17,7 +17,7 @@ func NewRouter(store store.Store, jwtSecret string) http.Handler {
 	// 兩個 handler 使用同一個 store，所以它們看到的是同一份飲料與訂單資料。
 	authHandler := handlers.NewAuthHandler(store, jwtSecret)
 	drinkHandler := handlers.NewDrinkHandler(store)
-	orderHandler := handlers.NewOrderHandler(store)
+	orderHandler := handlers.NewOrderHandler(store, jwtSecret)
 
 	// 健康檢查 API，通常用來確認 server 是否還活著。
 	mux.HandleFunc("GET /health", healthCheck)
@@ -26,6 +26,7 @@ func NewRouter(store store.Store, jwtSecret string) http.Handler {
 	mux.HandleFunc("POST /api/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
 	mux.HandleFunc("GET /api/me", authHandler.Me)
+	mux.HandleFunc("GET /api/me/orders", orderHandler.MyOrders)
 
 	// 飲料相關 API。
 	// /api/drinks 取得全部飲料；/api/drinks/{id} 取得單一飲料。

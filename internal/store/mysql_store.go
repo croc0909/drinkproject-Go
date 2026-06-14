@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,7 +170,7 @@ func (s *MySQLStore) GetUserByID(id int) (models.User, bool) {
 	return user, true
 }
 
-func (s *MySQLStore) CreateOrder(req models.CreateOrderRequest) (models.Order, error) {
+func (s *MySQLStore) CreateOrder(userID int, req models.CreateOrderRequest) (models.Order, error) {
 	// 建立訂單會寫入兩張表：
 	// 1. orders：訂單主檔。
 	// 2. order_items：訂單明細。
@@ -188,9 +189,9 @@ func (s *MySQLStore) CreateOrder(req models.CreateOrderRequest) (models.Order, e
 
 	orderItems := make([]models.OrderItem, 0, len(req.Items))
 	totalPrice := 0
-	user, _, err := s.GetUserByPhone(req.Phone)
-	if err != nil {
-		return models.Order{}, err
+	user, ok := s.GetUserByID(userID)
+	if !ok {
+		return models.Order{}, ErrUserNotFound
 	}
 
 	for _, item := range req.Items {
@@ -219,11 +220,14 @@ func (s *MySQLStore) CreateOrder(req models.CreateOrderRequest) (models.Order, e
 	// Exec 用來執行 INSERT、UPDATE、DELETE 這類不需要回傳多筆 rows 的 SQL。
 	// 問號 ? 是參數佔位符，Go driver 會安全地把後面的值帶進 SQL。
 	// 這樣比自己組字串安全，可以避免 SQL injection。
-	orderNo := fmt.Sprintf("ORD%d", time.Now().UnixNano())
+	orderNo, err := nextOrderNoTx(tx, time.Now())
+	if err != nil {
+		return models.Order{}, err
+	}
 	result, err := tx.Exec(`
 		INSERT INTO orders (order_no, customer_name, phone, total_price, status, user_id)
 		VALUES (?, ?, ?, ?, ?, ?)
-	`, orderNo, req.CustomerName, req.Phone, totalPrice, models.OrderStatusPending, user.ID)
+	`, orderNo, req.CustomerName, user.Phone, totalPrice, models.OrderStatusPending, user.ID)
 	if err != nil {
 		return models.Order{}, err
 	}
@@ -267,7 +271,7 @@ func (s *MySQLStore) ListOrders() []models.Order {
 	// 先查訂單主檔 orders。
 	// ORDER BY id DESC 代表新訂單排在前面。
 	rows, err := s.db.Query(`
-		SELECT id, customer_name, phone, total_price, status, created_at
+		SELECT id, order_no, customer_name, phone, total_price, status, created_at
 		FROM orders
 		ORDER BY id DESC
 	`)
@@ -283,6 +287,7 @@ func (s *MySQLStore) ListOrders() []models.Order {
 		// 先把 orders 表的一列資料掃進 Order struct。
 		if err := rows.Scan(
 			&order.ID,
+			&order.OrderNo,
 			&order.CustomerName,
 			&order.Phone,
 			&order.TotalPrice,
@@ -304,17 +309,58 @@ func (s *MySQLStore) ListOrders() []models.Order {
 	return orders
 }
 
+func (s *MySQLStore) ListOrdersByUserID(userID int) []models.Order {
+	rows, err := s.db.Query(`
+		SELECT id, order_no, user_id, customer_name, phone, total_price, status, created_at
+		FROM orders
+		WHERE user_id = ?
+		ORDER BY id DESC
+	`, userID)
+	if err != nil {
+		return []models.Order{}
+	}
+	defer rows.Close()
+
+	orders := []models.Order{}
+	for rows.Next() {
+		var order models.Order
+
+		if err := rows.Scan(
+			&order.ID,
+			&order.OrderNo,
+			&order.UserID,
+			&order.CustomerName,
+			&order.Phone,
+			&order.TotalPrice,
+			&order.Status,
+			&order.CreatedAt,
+		); err != nil {
+			return []models.Order{}
+		}
+
+		items, err := s.listOrderItems(order.ID)
+		if err != nil {
+			return []models.Order{}
+		}
+		order.Items = items
+		orders = append(orders, order)
+	}
+
+	return orders
+}
+
 func (s *MySQLStore) GetOrder(id int) (models.Order, bool) {
 	var order models.Order
 
 	// QueryRow 用來查「預期最多一筆」的資料。
 	// 例如用訂單 ID 查單一訂單。
 	err := s.db.QueryRow(`
-		SELECT id, customer_name, phone, total_price, status, created_at
+		SELECT id, order_no, customer_name, phone, total_price, status, created_at
 		FROM orders
 		WHERE id = ?
 	`, id).Scan(
 		&order.ID,
+		&order.OrderNo,
 		&order.CustomerName,
 		&order.Phone,
 		&order.TotalPrice,
@@ -453,6 +499,34 @@ func (s *MySQLStore) listOrderItems(orderID int) ([]models.OrderItem, error) {
 	}
 
 	return items, rows.Err()
+}
+
+func nextOrderNoTx(tx *sql.Tx, now time.Time) (string, error) {
+	prefix := "ORD" + now.Format("20060102")
+
+	var lastOrderNo string
+	err := tx.QueryRow(`
+		SELECT order_no
+		FROM orders
+		WHERE order_no LIKE ?
+		ORDER BY order_no DESC
+		LIMIT 1
+		FOR UPDATE
+	`, prefix+"%").Scan(&lastOrderNo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Sprintf("%s%04d", prefix, 1), nil
+	}
+	if err != nil {
+		return "", err
+	}
+
+	seqText := strings.TrimPrefix(lastOrderNo, prefix)
+	seq, err := strconv.Atoi(seqText)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%s%04d", prefix, seq+1), nil
 }
 
 // NormalizeDSN 會幫 DSN 補上 parseTime=true，讓 MySQL DATETIME/TIMESTAMP 能被掃進 time.Time。
