@@ -18,6 +18,9 @@ type Store interface {
 	CreateUser(phone string, name string, passwordHash string) (models.User, error)
 	GetUserByPhone(phone string) (models.User, string, error)
 	GetUserByID(id int) (models.User, bool)
+	GetAdminByEmail(email string) (models.Admin, string, error)
+	GetAdminByID(id int) (models.Admin, error)
+	UpdateAdminLastLogin(adminID int) error
 	CreateOrder(userID int, req models.CreateOrderRequest) (models.Order, error)
 	ListOrders() []models.Order
 	ListOrdersByUserID(userID int) []models.Order

@@ -147,6 +147,23 @@ func (h *OrderHandler) updateOrderStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	adminID, err := adminIDFromRequest(r, h.jwtSecret)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or missing admin token")
+		return
+	}
+
+	admin, err := h.store.GetAdminByID(adminID)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or missing admin token")
+		return
+	}
+
+	if !hasAdminRole(admin.Roles, "super_admin") {
+		writeError(w, http.StatusForbidden, "permission denied")
+		return
+	}
+
 	// 從 URL 解析出訂單 ID。
 	// 例如 /api/orders/1/status 會先去掉 /status，再解析出 1。
 	id, err := parseOrderID(strings.TrimSuffix(r.URL.Path, "/status"))
@@ -182,6 +199,16 @@ func (h *OrderHandler) updateOrderStatus(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, order)
+}
+
+func hasAdminRole(roles []string, target string) bool {
+	for _, role := range roles {
+		if role == target {
+			return true
+		}
+	}
+
+	return false
 }
 
 // validateCreateOrderRequest 檢查建立訂單時的必要欄位。

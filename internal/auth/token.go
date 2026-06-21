@@ -17,8 +17,13 @@ var ErrInvalidToken = errors.New("invalid token")
 
 // GenerateToken 建立一個給 App 放在 Authorization: Bearer 的登入 token。
 func GenerateToken(userID int, secret string) (string, error) {
+	return GenerateSubjectToken("user", userID, secret)
+}
+
+// GenerateSubjectToken 建立帶有身份類型的 token，例如 user 或 admin。
+func GenerateSubjectToken(subject string, id int, secret string) (string, error) {
 	expiresAt := time.Now().Add(tokenTTL).Unix()
-	payload := fmt.Sprintf("%d:%d", userID, expiresAt)
+	payload := fmt.Sprintf("%s:%d:%d", subject, id, expiresAt)
 	signature := sign(payload, secret)
 
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + signature, nil
@@ -26,6 +31,15 @@ func GenerateToken(userID int, secret string) (string, error) {
 
 // ParseToken 驗證 token 簽章與期限，成功時回傳 user id。
 func ParseToken(tokenText string, secret string) (int, error) {
+	return parseToken(tokenText, secret, "user", true)
+}
+
+// ParseSubjectToken 驗證 token 簽章與期限，成功時回傳指定身份類型的 id。
+func ParseSubjectToken(tokenText string, secret string, expectedSubject string) (int, error) {
+	return parseToken(tokenText, secret, expectedSubject, false)
+}
+
+func parseToken(tokenText string, secret string, expectedSubject string, allowLegacyUserToken bool) (int, error) {
 	parts := strings.Split(tokenText, ".")
 	if len(parts) != 2 {
 		return 0, ErrInvalidToken
@@ -43,16 +57,26 @@ func ParseToken(tokenText string, secret string) (int, error) {
 	}
 
 	payloadParts := strings.Split(payload, ":")
-	if len(payloadParts) != 2 {
+	if len(payloadParts) == 2 && allowLegacyUserToken {
+		return parseTokenIDAndExpiry(payloadParts[0], payloadParts[1])
+	}
+	if len(payloadParts) != 3 {
+		return 0, ErrInvalidToken
+	}
+	if payloadParts[0] != expectedSubject {
 		return 0, ErrInvalidToken
 	}
 
-	userID, err := strconv.Atoi(payloadParts[0])
+	return parseTokenIDAndExpiry(payloadParts[1], payloadParts[2])
+}
+
+func parseTokenIDAndExpiry(idText string, expiresAtText string) (int, error) {
+	id, err := strconv.Atoi(idText)
 	if err != nil {
 		return 0, ErrInvalidToken
 	}
 
-	expiresAt, err := strconv.ParseInt(payloadParts[1], 10, 64)
+	expiresAt, err := strconv.ParseInt(expiresAtText, 10, 64)
 	if err != nil {
 		return 0, ErrInvalidToken
 	}
@@ -60,7 +84,7 @@ func ParseToken(tokenText string, secret string) (int, error) {
 		return 0, ErrInvalidToken
 	}
 
-	return userID, nil
+	return id, nil
 }
 
 func sign(payload string, secret string) string {

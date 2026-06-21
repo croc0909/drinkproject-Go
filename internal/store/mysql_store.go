@@ -170,6 +170,70 @@ func (s *MySQLStore) GetUserByID(id int) (models.User, bool) {
 	return user, true
 }
 
+func (s *MySQLStore) GetAdminByEmail(email string) (models.Admin, string, error) {
+	var admin models.Admin
+	var passwordHash string
+
+	err := s.db.QueryRow(`
+		SELECT id, name, email, password_hash, status
+		FROM admins
+		WHERE email = ?
+	`, email).Scan(&admin.ID, &admin.Name, &admin.Email, &passwordHash, &admin.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Admin{}, "", ErrAdminNotFound
+	}
+	if err != nil {
+		return models.Admin{}, "", err
+	}
+	if admin.Status != "active" {
+		return models.Admin{}, "", ErrAdminInactive
+	}
+
+	roles, err := s.listAdminRoles(admin.ID)
+	if err != nil {
+		return models.Admin{}, "", err
+	}
+	admin.Roles = roles
+
+	return admin, passwordHash, nil
+}
+
+func (s *MySQLStore) GetAdminByID(id int) (models.Admin, error) {
+	var admin models.Admin
+
+	err := s.db.QueryRow(`
+		SELECT id, name, email, status
+		FROM admins
+		WHERE id = ?
+	`, id).Scan(&admin.ID, &admin.Name, &admin.Email, &admin.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.Admin{}, ErrAdminNotFound
+	}
+	if err != nil {
+		return models.Admin{}, err
+	}
+	if admin.Status != "active" {
+		return models.Admin{}, ErrAdminInactive
+	}
+
+	roles, err := s.listAdminRoles(admin.ID)
+	if err != nil {
+		return models.Admin{}, err
+	}
+	admin.Roles = roles
+
+	return admin, nil
+}
+
+func (s *MySQLStore) UpdateAdminLastLogin(adminID int) error {
+	_, err := s.db.Exec(`
+		UPDATE admins
+		SET last_login_at = NOW()
+		WHERE id = ?
+	`, adminID)
+	return err
+}
+
 func (s *MySQLStore) CreateOrder(userID int, req models.CreateOrderRequest) (models.Order, error) {
 	// 建立訂單會寫入兩張表：
 	// 1. orders：訂單主檔。
@@ -499,6 +563,31 @@ func (s *MySQLStore) listOrderItems(orderID int) ([]models.OrderItem, error) {
 	}
 
 	return items, rows.Err()
+}
+
+func (s *MySQLStore) listAdminRoles(adminID int) ([]string, error) {
+	rows, err := s.db.Query(`
+		SELECT r.code
+		FROM roles r
+		INNER JOIN admin_roles ar ON ar.role_id = r.id
+		WHERE ar.admin_id = ?
+		ORDER BY r.id
+	`, adminID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	roles := []string{}
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, err
+		}
+		roles = append(roles, role)
+	}
+
+	return roles, rows.Err()
 }
 
 func nextOrderNoTx(tx *sql.Tx, now time.Time) (string, error) {

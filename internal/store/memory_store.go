@@ -18,10 +18,17 @@ var (
 	ErrOrderNotFound     = errors.New("order not found")
 	ErrUserNotFound      = errors.New("user not found")
 	ErrUserAlreadyExists = errors.New("user already exists")
+	ErrAdminNotFound     = errors.New("admin not found")
+	ErrAdminInactive     = errors.New("admin inactive")
 )
 
 type memoryUser struct {
 	User         models.User
+	PasswordHash string
+}
+
+type memoryAdmin struct {
+	Admin        models.Admin
 	PasswordHash string
 }
 
@@ -32,6 +39,7 @@ type MemoryStore struct {
 	mu          sync.RWMutex
 	drinks      []models.Drink
 	users       []memoryUser
+	admins      []memoryAdmin
 	orders      []models.Order
 	nextUserID  int
 	nextOrderID int
@@ -150,6 +158,42 @@ func (s *MemoryStore) GetUserByID(id int) (models.User, bool) {
 	}
 
 	return models.User{}, false
+}
+
+func (s *MemoryStore) GetAdminByEmail(email string) (models.Admin, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for _, admin := range s.admins {
+		if admin.Admin.Email == email {
+			if admin.Admin.Status != "active" {
+				return models.Admin{}, "", ErrAdminInactive
+			}
+			return admin.Admin, admin.PasswordHash, nil
+		}
+	}
+
+	return models.Admin{}, "", ErrAdminNotFound
+}
+
+func (s *MemoryStore) GetAdminByID(id int) (models.Admin, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for _, admin := range s.admins {
+		if admin.Admin.ID == id {
+			if admin.Admin.Status != "active" {
+				return models.Admin{}, ErrAdminInactive
+			}
+			return admin.Admin, nil
+		}
+	}
+
+	return models.Admin{}, ErrAdminNotFound
+}
+
+func (s *MemoryStore) UpdateAdminLastLogin(adminID int) error {
+	return nil
 }
 
 // CreateOrder 建立一張新訂單。

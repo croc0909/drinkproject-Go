@@ -22,6 +22,16 @@ type User struct {
 	Name  string `json:"name"`
 }
 
+// Admin 代表後台管理員。
+// password_hash 只會存在資料庫，不會出現在 API response 裡。
+type Admin struct {
+	ID     int      `json:"id"`
+	Name   string   `json:"name"`
+	Email  string   `json:"email"`
+	Status string   `json:"status"`
+	Roles  []string `json:"roles"`
+}
+
 // OrderStatus 代表訂單狀態。
 // 使用自訂型別可以讓程式更清楚地知道這個字串是「訂單狀態」，不是一般文字。
 type OrderStatus string
@@ -96,9 +106,21 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+// AdminLoginRequest 代表管理員登入時前端要送來的資料。
+type AdminLoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
 // AuthResponse 是註冊與登入成功後的統一回應格式。
 type AuthResponse struct {
 	User  User   `json:"user"`
+	Token string `json:"token"`
+}
+
+// AdminAuthResponse 是管理員登入成功後的回應格式。
+type AdminAuthResponse struct {
+	Admin Admin  `json:"admin"`
 	Token string `json:"token"`
 }
 
